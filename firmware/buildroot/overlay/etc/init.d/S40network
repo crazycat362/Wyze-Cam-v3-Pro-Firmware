@@ -1,0 +1,143 @@
+#!/bin/sh
+# ============================================================================
+# S40network — WiFi Network Configuration
+# ============================================================================
+# Configures WiFi via wpa_supplicant and starts DHCP client.
+# Reads WiFi credentials from /etc/rtsp.conf or /etc/wpa_supplicant.conf.
+# ============================================================================
+
+WIFI_IFACE="wlan0"
+WPA_CONF="/etc/wpa_supplicant.conf"
+RTSP_CONF="/etc/rtsp.conf"
+PID_FILE="/var/run/wpa_supplicant.pid"
+
+get_config_value() {
+    local key="$1"
+    local file="$2"
+    grep "^${key}=" "$file" 2>/dev/null | cut -d'=' -f2- | tr -d ' "'
+}
+
+start_network() {
+    echo "[S40] Starting network..."
+
+    # Load WiFi driver module
+    if [ -f /lib/modules/8189fs.ko ]; then
+        insmod /lib/modules/8189fs.ko 2>/dev/null
+    elif [ -f /lib/modules/8189es.ko ]; then
+        insmod /lib/modules/8189es.ko 2>/dev/null
+    elif [ -f /lib/modules/rtl8189ftv.ko ]; then
+        insmod /lib/modules/rtl8189ftv.ko 2>/dev/null
+    fi
+
+    # Wait for WiFi interface
+    local retries=0
+    while [ ! -d "/sys/class/net/${WIFI_IFACE}" ] && [ $retries -lt 10 ]; do
+        sleep 1
+        retries=$((retries + 1))
+    done
+
+    if [ ! -d "/sys/class/net/${WIFI_IFACE}" ]; then
+        echo "[S40] ERROR: WiFi interface ${WIFI_IFACE} not found!"
+        return 1
+    fi
+
+    # Generate wpa_supplicant.conf from rtsp.conf if needed
+    if [ ! -f "$WPA_CONF" ] || [ "$RTSP_CONF" -nt "$WPA_CONF" ]; then
+        local ssid=$(get_config_value "wifi_ssid" "$RTSP_CONF")
+        local password=$(get_config_value "wifi_password" "$RTSP_CONF")
+
+        if [ -n "$ssid" ] && [ "$ssid" != "YOUR_SSID_HERE" ]; then
+            echo "[S40] Generating wpa_supplicant.conf from rtsp.conf"
+            cat > "$WPA_CONF" << EOF
+ctrl_interface=/var/run/wpa_supplicant
+update_config=1
+country=US
+
+network={
+    ssid="$ssid"
+    psk="$password"
+    key_mgmt=WPA-PSK
+    proto=RSN WPA
+    pairwise=CCMP TKIP
+    group=CCMP TKIP
+    priority=1
+}
+EOF
+        else
+            echo "[S40] WARNING: WiFi not configured (edit /etc/rtsp.conf)"
+            return 1
+        fi
+    fi
+
+    # Bring up interface
+    ifconfig ${WIFI_IFACE} up
+
+    # Start wpa_supplicant
+    echo "[S40] Starting wpa_supplicant..."
+    wpa_supplicant -B -D nl80211,wext -i ${WIFI_IFACE} -c ${WPA_CONF} \
+        -P ${PID_FILE} 2>/dev/null
+
+    # Wait for association
+    local retries=0
+    while [ $retries -lt 15 ]; do
+        if wpa_cli -i ${WIFI_IFACE} status 2>/dev/null | grep -q "wpa_state=COMPLETED"; then
+            echo "[S40] WiFi associated!"
+            break
+        fi
+        sleep 1
+        retries=$((retries + 1))
+    done
+
+    # Start DHCP or set static IP
+    local dhcp=$(get_config_value "dhcp" "$RTSP_CONF")
+    if [ "$dhcp" = "true" ] || [ "$dhcp" = "1" ] || [ -z "$dhcp" ]; then
+        echo "[S40] Starting DHCP client..."
+        udhcpc -i ${WIFI_IFACE} -p /var/run/udhcpc.pid -b -t 10 -A 5 \
+            -s /usr/share/udhcpc/default.script 2>/dev/null
+    else
+        local ip=$(get_config_value "static_ip" "$RTSP_CONF")
+        local gw=$(get_config_value "gateway" "$RTSP_CONF")
+        local nm=$(get_config_value "netmask" "$RTSP_CONF")
+        local dns=$(get_config_value "dns" "$RTSP_CONF")
+
+        if [ -n "$ip" ]; then
+            echo "[S40] Setting static IP: $ip"
+            ifconfig ${WIFI_IFACE} "$ip" netmask "${nm:-255.255.255.0}"
+            [ -n "$gw" ] && route add default gw "$gw" ${WIFI_IFACE}
+            [ -n "$dns" ] && echo "nameserver $dns" > /etc/resolv.conf
+        fi
+    fi
+
+    # Set hostname
+    local hostname=$(get_config_value "hostname" "$RTSP_CONF")
+    [ -n "$hostname" ] && hostname "$hostname"
+
+    # Display IP address
+    local ip_addr=$(ifconfig ${WIFI_IFACE} 2>/dev/null | grep 'inet addr' | awk '{print $2}' | cut -d: -f2)
+    if [ -n "$ip_addr" ]; then
+        echo "[S40] ✅ Network ready: ${ip_addr}"
+        echo "[S40]    RTSP: rtsp://${ip_addr}:554/stream0"
+        echo "[S40]    SSH:  ssh root@${ip_addr}"
+    else
+        echo "[S40] ⚠️  No IP address obtained"
+    fi
+}
+
+stop_network() {
+    echo "[S40] Stopping network..."
+    killall udhcpc 2>/dev/null
+    if [ -f "$PID_FILE" ]; then
+        kill $(cat "$PID_FILE") 2>/dev/null
+        rm -f "$PID_FILE"
+    fi
+    ifconfig ${WIFI_IFACE} down 2>/dev/null
+}
+
+case "$1" in
+    start)  start_network ;;
+    stop)   stop_network ;;
+    restart) stop_network; sleep 1; start_network ;;
+    *)      echo "Usage: $0 {start|stop|restart}"; exit 1 ;;
+esac
+
+exit 0

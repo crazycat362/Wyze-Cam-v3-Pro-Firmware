@@ -1,0 +1,141 @@
+#!/bin/sh
+# ============================================================================
+# S90gpio — GPIO/LED/IR-Cut Control
+# ============================================================================
+# Configures GPIO pins for LEDs, IR-cut filter, and motion sensor.
+# Pin assignments are specific to Wyze Cam v3 Pro (T31X).
+# ============================================================================
+
+# GPIO pin assignments (Wyze Cam v3 Pro)
+GPIO_LED_BLUE=39        # Blue status LED
+GPIO_LED_RED=38         # Red status LED
+GPIO_IR_CUT_A=25        # IR-cut filter control A
+GPIO_IR_CUT_B=26        # IR-cut filter control B
+GPIO_IR_LED=49          # IR LED enable
+GPIO_LIGHT_SENSOR=48    # Ambient light sensor (ADC)
+GPIO_SPEAKER=63         # Speaker enable
+GPIO_BUTTON=46          # Reset button
+
+RTSP_CONF="/etc/rtsp.conf"
+
+get_config_value() {
+    grep "^${1}=" "$RTSP_CONF" 2>/dev/null | cut -d'=' -f2- | tr -d ' "'
+}
+
+gpio_export() {
+    local pin=$1
+    local direction=$2
+    if [ ! -d "/sys/class/gpio/gpio${pin}" ]; then
+        echo "$pin" > /sys/class/gpio/export 2>/dev/null
+    fi
+    echo "$direction" > "/sys/class/gpio/gpio${pin}/direction" 2>/dev/null
+}
+
+gpio_set() {
+    echo "$2" > "/sys/class/gpio/gpio${1}/value" 2>/dev/null
+}
+
+gpio_get() {
+    cat "/sys/class/gpio/gpio${1}/value" 2>/dev/null
+}
+
+# LED control
+led_blue_on()  { gpio_set $GPIO_LED_BLUE 1; }
+led_blue_off() { gpio_set $GPIO_LED_BLUE 0; }
+led_red_on()   { gpio_set $GPIO_LED_RED 1; }
+led_red_off()  { gpio_set $GPIO_LED_RED 0; }
+
+# IR-cut filter control
+ir_cut_night() {
+    # Night mode: remove IR-cut filter, enable IR LEDs
+    gpio_set $GPIO_IR_CUT_A 0
+    gpio_set $GPIO_IR_CUT_B 1
+    gpio_set $GPIO_IR_LED 1
+    usleep 500000
+    gpio_set $GPIO_IR_CUT_B 0
+}
+
+ir_cut_day() {
+    # Day mode: engage IR-cut filter, disable IR LEDs
+    gpio_set $GPIO_IR_CUT_A 1
+    gpio_set $GPIO_IR_CUT_B 0
+    gpio_set $GPIO_IR_LED 0
+    usleep 500000
+    gpio_set $GPIO_IR_CUT_A 0
+}
+
+# Auto day/night switching
+ir_cut_auto_daemon() {
+    echo "[S90] Starting IR-cut auto-switch daemon..."
+    while true; do
+        # Read ambient light level
+        local light=$(gpio_get $GPIO_LIGHT_SENSOR)
+
+        if [ "$light" = "0" ]; then
+            # Dark — switch to night mode
+            ir_cut_night
+        else
+            # Light — switch to day mode
+            ir_cut_day
+        fi
+
+        sleep 10
+    done
+}
+
+start_gpio() {
+    echo "[S90] Configuring GPIO..."
+
+    # Export and configure GPIO pins
+    gpio_export $GPIO_LED_BLUE "out"
+    gpio_export $GPIO_LED_RED "out"
+    gpio_export $GPIO_IR_CUT_A "out"
+    gpio_export $GPIO_IR_CUT_B "out"
+    gpio_export $GPIO_IR_LED "out"
+    gpio_export $GPIO_LIGHT_SENSOR "in"
+    gpio_export $GPIO_BUTTON "in"
+
+    # Initial state: blue LED on (system running)
+    local led_enabled=$(get_config_value "led_enabled")
+    if [ "$led_enabled" = "true" ] || [ "$led_enabled" = "1" ] || [ -z "$led_enabled" ]; then
+        led_blue_on
+        led_red_off
+    else
+        led_blue_off
+        led_red_off
+    fi
+
+    # Start IR-cut auto mode if configured
+    local ir_auto=$(get_config_value "ir_cut_auto")
+    if [ "$ir_auto" = "true" ] || [ "$ir_auto" = "1" ] || [ -z "$ir_auto" ]; then
+        ir_cut_auto_daemon &
+        echo $! > /var/run/ircut_daemon.pid
+    else
+        # Default to day mode
+        ir_cut_day
+    fi
+
+    echo "[S90] GPIO configured"
+}
+
+stop_gpio() {
+    echo "[S90] Stopping GPIO services..."
+    if [ -f /var/run/ircut_daemon.pid ]; then
+        kill $(cat /var/run/ircut_daemon.pid) 2>/dev/null
+        rm -f /var/run/ircut_daemon.pid
+    fi
+    led_blue_off
+    led_red_off
+    gpio_set $GPIO_IR_LED 0
+}
+
+case "$1" in
+    start)  start_gpio ;;
+    stop)   stop_gpio ;;
+    restart) stop_gpio; start_gpio ;;
+    day)    ir_cut_day ;;
+    night)  ir_cut_night ;;
+    *)      echo "Usage: $0 {start|stop|restart|day|night}"; exit 1 ;;
+esac
+
+exit 0

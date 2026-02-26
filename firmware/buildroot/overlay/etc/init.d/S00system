@@ -1,0 +1,111 @@
+#!/bin/sh
+# ============================================================================
+# S00system — System Initialization for T31 Custom Firmware
+# ============================================================================
+# First init script to run. Sets up basic system filesystems, loads
+# essential kernel modules, and configures hardware.
+# ============================================================================
+
+case "$1" in
+start)
+    echo "╔═══════════════════════════════════════╗"
+    echo "║   T31 Custom Firmware Initializing    ║"
+    echo "╚═══════════════════════════════════════╝"
+
+    # Mount essential filesystems
+    echo "[S00] Mounting filesystems..."
+    mount -t proc proc /proc
+    mount -t sysfs sysfs /sys
+    mount -t tmpfs tmpfs /tmp
+    mount -t tmpfs tmpfs /var
+    mount -t devtmpfs devtmpfs /dev 2>/dev/null
+
+    # Create essential directories
+    mkdir -p /var/run /var/log /var/lock /var/tmp
+    mkdir -p /dev/pts /dev/shm
+    mount -t devpts devpts /dev/pts
+    mount -t tmpfs tmpfs /dev/shm
+
+    # Set hostname
+    if [ -r /etc/hostname ]; then
+        hostname $(cat /etc/hostname)
+    else
+        hostname t31cam
+    fi
+
+    # Configure kernel parameters
+    echo 1 > /proc/sys/net/ipv4/ip_forward 2>/dev/null
+    echo 4096 > /proc/sys/net/core/somaxconn 2>/dev/null
+
+    # Mount config partition (writable JFFS2)
+    if [ -b /dev/mtdblock3 ]; then
+        echo "[S00] Mounting config partition..."
+        mkdir -p /config
+        mount -t jffs2 /dev/mtdblock3 /config 2>/dev/null
+        if [ $? -eq 0 ]; then
+            # Overlay config files
+            if [ -f /config/rtsp.conf ]; then
+                cp /config/rtsp.conf /etc/rtsp.conf
+            fi
+            if [ -f /config/wpa_supplicant.conf ]; then
+                cp /config/wpa_supplicant.conf /etc/wpa_supplicant.conf
+            fi
+        fi
+    fi
+
+    # Load essential kernel modules
+    echo "[S00] Loading kernel modules..."
+
+    # GPIO driver
+    if [ -f /lib/modules/gpio.ko ]; then
+        insmod /lib/modules/gpio.ko 2>/dev/null
+    fi
+
+    # Sensor info module
+    if [ -f /lib/modules/sinfo.ko ]; then
+        insmod /lib/modules/sinfo.ko 2>/dev/null
+    fi
+
+    # Audio driver (optional)
+    if [ -f /lib/modules/audio.ko ]; then
+        insmod /lib/modules/audio.ko 2>/dev/null
+    fi
+
+    # Check for SD card (configuration override)
+    if [ -b /dev/mmcblk0p1 ]; then
+        echo "[S00] SD card detected, checking for config..."
+        mkdir -p /mnt/mmc
+        mount -t vfat /dev/mmcblk0p1 /mnt/mmc 2>/dev/null
+        if [ -f /mnt/mmc/config/rtsp.conf ]; then
+            echo "[S00] Loading config from SD card"
+            cp /mnt/mmc/config/rtsp.conf /etc/rtsp.conf
+        fi
+        # Check for restore flag
+        if [ -f /mnt/mmc/backup/.restore ]; then
+            echo "[S00] Restore flag detected! Running restore..."
+            /mnt/mmc/restore.sh
+        fi
+        umount /mnt/mmc 2>/dev/null
+    fi
+
+    echo "[S00] System initialization complete"
+    ;;
+
+stop)
+    echo "[S00] Syncing filesystems..."
+    sync
+    umount /config 2>/dev/null
+    ;;
+
+restart)
+    $0 stop
+    $0 start
+    ;;
+
+*)
+    echo "Usage: $0 {start|stop|restart}"
+    exit 1
+    ;;
+esac
+
+exit 0

@@ -1,0 +1,104 @@
+#!/bin/sh
+# ============================================================================
+# S80rtsp — RTSP Streaming Server Startup
+# ============================================================================
+# Starts the T31 RTSP streaming server.
+# Loads ISP and sensor kernel modules, then starts the server daemon.
+# ============================================================================
+
+RTSP_BIN="/usr/bin/rtsp_server"
+RTSP_CONF="/etc/rtsp.conf"
+PID_FILE="/var/run/rtsp_server.pid"
+LOG_FILE="/var/log/rtsp_server.log"
+
+get_config_value() {
+    grep "^${1}=" "$RTSP_CONF" 2>/dev/null | cut -d'=' -f2- | tr -d ' "'
+}
+
+start_rtsp() {
+    echo "[S80] Starting RTSP server..."
+
+    # Get sensor name from config
+    local sensor=$(get_config_value "sensor")
+    sensor=${sensor:-gc2053}
+
+    # Load ISP driver with sensor parameters
+    echo "[S80] Loading ISP driver for sensor: ${sensor}"
+    local i2c_addr="0x37"
+    case "$sensor" in
+        gc2053) i2c_addr="0x37" ;;
+        sc2336) i2c_addr="0x30" ;;
+        sc3335) i2c_addr="0x30" ;;
+    esac
+
+    # Load in order: sinfo → ISP → sensor
+    if [ -f /lib/modules/sinfo.ko ]; then
+        insmod /lib/modules/sinfo.ko 2>/dev/null
+    fi
+
+    if [ -f /lib/modules/tx-isp-t31.ko ]; then
+        insmod /lib/modules/tx-isp-t31.ko \
+            sensor_name="${sensor}" \
+            sensor_i2c_addr="${i2c_addr}" 2>/dev/null
+    fi
+
+    if [ -f "/lib/modules/sensor_${sensor}_t31.ko" ]; then
+        insmod "/lib/modules/sensor_${sensor}_t31.ko" 2>/dev/null
+    fi
+
+    # Wait for ISP device to appear
+    local retries=0
+    while [ ! -c /dev/isp ]; do
+        sleep 0.5
+        retries=$((retries + 1))
+        if [ $retries -ge 10 ]; then
+            echo "[S80] WARNING: /dev/isp not found, trying anyway..."
+            break
+        fi
+    done
+
+    # Start RTSP server as daemon
+    if [ -x "$RTSP_BIN" ]; then
+        $RTSP_BIN -c "$RTSP_CONF" -d > "$LOG_FILE" 2>&1 &
+        sleep 2
+
+        if [ -f "$PID_FILE" ]; then
+            local pid=$(cat "$PID_FILE")
+            local port=$(get_config_value "rtsp_port")
+            port=${port:-554}
+            echo "[S80] ✅ RTSP server started (PID: ${pid})"
+            echo "[S80]    Stream 0: rtsp://$(hostname -I | tr -d ' '):${port}/stream0"
+            echo "[S80]    Stream 1: rtsp://$(hostname -I | tr -d ' '):${port}/stream1"
+        else
+            echo "[S80] ⚠️  RTSP server may not have started correctly"
+            echo "[S80]    Check log: ${LOG_FILE}"
+        fi
+    else
+        echo "[S80] ERROR: ${RTSP_BIN} not found!"
+        return 1
+    fi
+}
+
+stop_rtsp() {
+    echo "[S80] Stopping RTSP server..."
+    if [ -f "$PID_FILE" ]; then
+        kill $(cat "$PID_FILE") 2>/dev/null
+        rm -f "$PID_FILE"
+    fi
+    killall rtsp_server 2>/dev/null
+
+    # Unload modules in reverse order
+    rmmod sensor_gc2053_t31 2>/dev/null
+    rmmod sensor_sc2336_t31 2>/dev/null
+    rmmod tx-isp-t31 2>/dev/null
+    rmmod sinfo 2>/dev/null
+}
+
+case "$1" in
+    start)  start_rtsp ;;
+    stop)   stop_rtsp ;;
+    restart) stop_rtsp; sleep 2; start_rtsp ;;
+    *)      echo "Usage: $0 {start|stop|restart}"; exit 1 ;;
+esac
+
+exit 0
