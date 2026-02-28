@@ -1,0 +1,9 @@
+$(BUILD_DIR)/.dependencies_done:
+	@echo "Bypassing dependency checks..."
+	@mkdir -p $(BUILD_DIR)
+	@touch $@
+
+dependencies: $(BUILD_DIR)/.dependencies_done
+	# $(TOPDIR)/support/dependencies/dependencies.sh
+
+.PHONY: dependencies

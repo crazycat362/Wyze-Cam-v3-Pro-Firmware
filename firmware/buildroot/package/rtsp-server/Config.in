@@ -1,0 +1,10 @@
+config BR2_PACKAGE_RTSP_SERVER
+	bool "rtsp-server"
+	select BR2_PACKAGE_BUSYBOX
+	help
+	  Custom RTSP streaming server for Ingenic T31-based IP cameras.
+	  Provides native H.264/H.265 streaming via rtsp://<ip>/stream0
+	  with dual-stream support (1080p main + 360p sub).
+
+	  Requires Ingenic IMP libraries (libimp.so) at runtime on the
+	  target device.

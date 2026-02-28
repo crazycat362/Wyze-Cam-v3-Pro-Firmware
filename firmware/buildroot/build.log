@@ -1,0 +1,1 @@
+﻿linux/linux.mk:614: *** No kernel defconfig name specified, check your BR2_LINUX_KERNEL_DEFCONFIG setting.  Stop.

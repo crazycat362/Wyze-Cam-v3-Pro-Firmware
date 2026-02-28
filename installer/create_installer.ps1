@@ -24,10 +24,9 @@ $ProjectRoot = Split-Path -Parent $ScriptDir
 $PayloadFile = Join-Path $ProjectRoot "installer\sdcard\demo_wcv3.bin"
 $TemplateConfig = Join-Path $ProjectRoot "firmware\buildroot\overlay\etc\rtsp.conf"
 
-Write-Host ""
-Write-Host "╔═══════════════════════════════════════════════════════════╗" -ForegroundColor Cyan
-Write-Host "║        T31 SD Card Payload Installer Builder             ║" -ForegroundColor Cyan
-Write-Host "╚═══════════════════════════════════════════════════════════╝" -ForegroundColor Cyan
+Write-Host "===========================================================" -ForegroundColor Cyan
+Write-Host "      T31 SD Card Payload Installer Builder (Windows)      " -ForegroundColor Cyan
+Write-Host "===========================================================" -ForegroundColor Cyan
 Write-Host ""
 
 # 1. Check if payload exists
@@ -181,16 +180,15 @@ fps=25
 }
 
 Write-Host ""
-Write-Host "╔═══════════════════════════════════════════════════════════╗" -ForegroundColor Green
-Write-Host "║           SD Card Setup Complete!                        ║" -ForegroundColor Green
-Write-Host "╠═══════════════════════════════════════════════════════════╣" -ForegroundColor Green
-Write-Host "║                                                           ║" -ForegroundColor Green
-Write-Host "║  1. Re-insert the SD card into your computer              ║" -ForegroundColor Green
-Write-Host "║  2. Open the 'config\rtsp.conf' file on $DriveLetter       " -ForegroundColor Green
-Write-Host "║  3. Set your WiFi SSID and Password                       ║" -ForegroundColor Green
-Write-Host "║  4. Insert SD card into the Wyze camera                   ║" -ForegroundColor Green
-Write-Host "║  5. Power it on while holding the SETUP button            ║" -ForegroundColor Green
-Write-Host "║                                                           ║" -ForegroundColor Green
-Write-Host "╚═══════════════════════════════════════════════════════════╝" -ForegroundColor Green
+Write-Host "===========================================================" -ForegroundColor Green
+Write-Host "            SD Card Setup Complete!                        " -ForegroundColor Green
+Write-Host "===========================================================" -ForegroundColor Green
+Write-Host "  1. Re-insert the SD card into your computer              " -ForegroundColor Green
+Write-Host "  2. Open the 'config\rtsp.conf' file on $DriveLetter      " -ForegroundColor Green
+Write-Host "  3. Set your WiFi SSID and Password                       " -ForegroundColor Green
+Write-Host "  4. Insert SD card into the Wyze camera                   " -ForegroundColor Green
+Write-Host "  5. Power it on while holding the SETUP button            " -ForegroundColor Green
+Write-Host "===========================================================" -ForegroundColor Green
 
 Read-Host "Press Enter to exit..."
+

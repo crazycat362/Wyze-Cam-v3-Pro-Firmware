@@ -4,49 +4,94 @@
 
 ### Host System
 
-- **Linux** (Ubuntu 20.04+ recommended, also works in WSL2)
+- **Linux x86_64** (Ubuntu 20.04+, Debian 11+, or **WSL2** on Windows)
 - **Disk Space**: ~5GB for toolchain + build artifacts
 - **RAM**: 2GB minimum
+- **Internet**: Required for initial Buildroot + toolchain download
 
 ### Required Packages
 
 ```bash
-# Ubuntu/Debian
+# Ubuntu/Debian / WSL2
 sudo apt update
 sudo apt install -y \
-    build-essential gcc make git wget curl \
+    build-essential gcc g++ make git wget curl \
     binutils patch gzip bzip2 perl tar cpio unzip \
-    rsync bc python3 file \
-    libncurses5-dev libssl-dev \
+    rsync bc python3 file libncurses5-dev libssl-dev \
     dosfstools parted u-boot-tools \
     picocom expect xxd
-
-# For cross-compilation (alternative to downloaded toolchain)
-sudo apt install -y gcc-mipsel-linux-gnu
 ```
+
+---
 
 ## Quick Build
 
 ```bash
-# Clone the repository
+# Clone the repository (if you haven't already)
 git clone <repo_url>
 cd "Wyze Cam v3 Pro Firmware"
 
-# Build RTSP server
-cd firmware/rtsp
-make CROSS_COMPILE=mipsel-linux-gnu-
-cd ../..
+# Build the complete firmware (downloads Buildroot automatically)
+cd firmware/buildroot
+make
 
-# Complete the Buildroot Firmware
-# (Assuming Buildroot output /uImage and /rootfs.squashfs are generated)
-
-# Pack the Payload and format SD card
-sudo ./installer/create_installer.sh /dev/sdX
+# Create the SD card payload (demo_wcv3.bin)
+make sdcard
 ```
+
+The first build takes **30-60 minutes** as it downloads and compiles the entire cross-compilation toolchain and Linux kernel. Subsequent builds are much faster.
+
+---
 
 ## Step-by-Step Build
 
-### 1. Build RTSP Server
+### 1. Build the Complete Firmware
+
+```bash
+cd firmware/buildroot
+
+# Download Buildroot, configure, and build everything
+make firmware
+
+# Or build individual components:
+make toolchain    # Cross-compiler only
+make kernel       # Linux kernel only
+make rootfs       # Root filesystem only
+```
+
+**Output files** (in `firmware/buildroot/output/images/`):
+| File | Description |
+|------|-------------|
+| `uImage` | Linux kernel in U-Boot image format |
+| `rootfs.squashfs` | Root filesystem (SquashFS + LZO) |
+
+### 2. Install Proprietary Drivers
+
+Before creating the payload, you **must** place the proprietary kernel modules and IMP libraries in the correct directories. See [`firmware/drivers/README.md`](../drivers/README.md) for how to obtain them.
+
+```bash
+# Place kernel modules
+cp tx-isp-t31.ko sensor_gc2053_t31.ko audio.ko 8189fs.ko \
+   firmware/drivers/modules/
+
+# Place IMP runtime libraries
+cp libimp.so libalog.so libsysutils.so \
+   firmware/drivers/lib/
+```
+
+### 3. Pack the Payload (demo_wcv3.bin)
+
+Because the Wyze Cam v3 Pro uses Secure Boot, we do not flash a custom U-Boot. Instead, we use `mkimage` to wrap our kernel and rootfs so the stock bootloader loads it from the SD card.
+
+```bash
+cd bootloader/payload
+./pack_payload.sh
+```
+**Output**: `installer/sdcard/demo_wcv3.bin`
+
+### 4. Build the RTSP Server Standalone (Optional)
+
+If you only want to rebuild the RTSP server without redoing the entire firmware:
 
 ```bash
 cd firmware/rtsp
@@ -61,77 +106,62 @@ make CROSS_COMPILE=mipsel-linux-gnu- IMP_SDK=/path/to/imp_sdk
 make strip
 ```
 
-### 2. Pack the Payload (demo_wcv3.bin)
+---
 
-Because the Wyze Cam v3 Pro uses Secure Boot, we do not compile a custom U-Boot. Instead, we use `mkimage` to wrap our kernel and rootfs so the stock bootloader accepts it.
-
-```bash
-cd bootloader/payload
-./pack_payload.sh
-```
-*Outputs: `installer/sdcard/demo_wcv3.bin`*
-
-### 3. Build Complete Firmware (Buildroot)
-
-For a full firmware image (Linux kernel + rootfs):
+## Interactive Configuration
 
 ```bash
 cd firmware/buildroot
 
-# Download and extract Buildroot
-make toolchain
+# Configure Buildroot options (packages, features)
+make menuconfig
 
-# Build everything
-make firmware
+# Configure Linux kernel options
+make linux-menuconfig
 
-# Build individual components
-make kernel     # Linux kernel only
-make rootfs     # Root filesystem only
-make sdcard     # SD card image
+# Save your changes back to the defconfig
+make savedefconfig
 ```
 
-## Configuration
+---
 
-### RTSP Server Config
+## Building on Windows (via WSL2)
 
-Edit `firmware/buildroot/overlay/etc/rtsp.conf` before building:
+```powershell
+# Open WSL terminal
+wsl
 
-```ini
-[network]
-wifi_ssid=MyNetwork
-wifi_password=MyPassword
+# Navigate to the project
+cd /mnt/d/path/to/Wyze\ Cam\ v3\ Pro\ Firmware/firmware/buildroot
 
-[stream0]
-width=1920
-height=1080
-fps=25
-bitrate=2000
+# Build
+make
+make sdcard
+
+# Return to Windows and run the SD card installer
+exit
+.\installer\create_installer.ps1
 ```
 
-### U-Boot Environment
-
-Edit `bootloader/u-boot/env/default_env_t31x.txt` to customize boot parameters.
+---
 
 ## Troubleshooting Build Issues
 
 ### "mipsel-linux-gnu-gcc: not found"
-
+The Buildroot build system includes its own toolchain. If building the RTSP server standalone, install the system cross-compiler:
 ```bash
-# Install system cross-compiler
 sudo apt install gcc-mipsel-linux-gnu
-
-# Or let the build script download one
-cd bootloader/u-boot && ./build.sh t31x
-# The script auto-downloads the Thingino toolchain
 ```
 
 ### "libimp.so: No such file"
-
-The IMP library is only available on the actual T31 device. The RTSP server
-uses dynamic loading (`dlopen`), so it compiles fine without it but requires
-the library at runtime on the camera.
+The IMP library is only available on the actual T31 device. The RTSP server uses dynamic loading (`dlopen`), so it compiles fine without it but requires the library at runtime on the camera. See `firmware/drivers/README.md`.
 
 ### Kernel Build Failures
+The T31 uses Linux 3.10.14 with Ingenic BSP patches. The vanilla kernel from kernel.org will **not** work. You need the patched kernel source from the Ingenic SDK or Thingino.
 
-The T31 uses Linux 3.10.14 with Ingenic BSP patches. Make sure you're using
-the correct kernel source with T31 patches applied.
+### Buildroot Download Failures
+If Buildroot fails to download source packages, check your internet connection and try:
+```bash
+make distclean
+make
+```

@@ -1,0 +1,8 @@
+﻿package/python3/Config.in:5:error: recursive dependency detected!
+package/python3/Config.in:5:	symbol BR2_PACKAGE_PYTHON3 is selected by BR2_PACKAGE_OPKG_UTILS
+package/opkg-utils/Config.in:1:	symbol BR2_PACKAGE_OPKG_UTILS depends on BR2_PACKAGE_BUSYBOX
+package/busybox/Config.in:1:	symbol BR2_PACKAGE_BUSYBOX is selected by BR2_PACKAGE_RTSP_SERVER
+package/rtsp-server/Config.in:1:	symbol BR2_PACKAGE_RTSP_SERVER depends on BR2_PACKAGE_PYTHON3
+For a resolution refer to Documentation/kbuild/kconfig-language.txt
+subsection "Kconfig recursive dependency limitations"
+
